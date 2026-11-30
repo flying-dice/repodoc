@@ -1,9 +1,11 @@
+import * as path from 'node:path';
 import { type GitPort, parseFrontmatter, type RepoDocStore, statusByPath } from '@repodoc/core';
 import { frontmatterDataChanged, hasMarkdownChanges } from '@repodoc/core/diff';
 import * as vscode from 'vscode';
 import { openRepoFile } from '../repoFiles';
 import { renderMarkdownWithDiagrams } from './diagrams';
 import { renderMarkdownDiff } from './diffView';
+import { makeImageResolver, workspaceImageRoots } from './imageRoots';
 import { resolveRelativeLink } from './linkTargets';
 import { plantUmlServer } from './plantUml';
 import { DIFF_OFF_LABEL, DIFF_ON_LABEL, type OpenLinkMessage } from './protocol';
@@ -113,7 +115,7 @@ export class MarkdownPanel {
       'repodoc.decision',
       'Decision',
       vscode.ViewColumn.One,
-      MarkdownPanel.panelOptions(extensionUri),
+      MarkdownPanel.panelOptions(extensionUri, store.root),
     );
     const instance = new MarkdownPanel(panel, extensionUri, store, git, {
       kind: 'decision',
@@ -142,7 +144,7 @@ export class MarkdownPanel {
       'repodoc.doc',
       'Doc',
       vscode.ViewColumn.One,
-      MarkdownPanel.panelOptions(extensionUri),
+      MarkdownPanel.panelOptions(extensionUri, store.root),
     );
     const instance = new MarkdownPanel(panel, extensionUri, store, git, {
       kind: 'doc',
@@ -223,7 +225,10 @@ export class MarkdownPanel {
       // Timing is reported in the top bar, so it is measured here, at the call
       // site, rather than baked into the renderer.
       const startedAt = Date.now();
-      const result = renderMarkdownDiff(head, body, { plantUmlServer: plantUmlServer() });
+      const result = renderMarkdownDiff(head, body, {
+        plantUmlServer: plantUmlServer(),
+        resolveImage: this.imageResolver(),
+      });
       this.showingDiff = true;
       return {
         html: result.html,
@@ -233,7 +238,10 @@ export class MarkdownPanel {
         metadataOnly,
       };
     }
-    const rendered = renderMarkdownWithDiagrams(body, { plantUmlServer: plantUmlServer() });
+    const rendered = renderMarkdownWithDiagrams(body, {
+      plantUmlServer: plantUmlServer(),
+      resolveImage: this.imageResolver(),
+    });
     this.showingDiff = false;
     return {
       html: rendered.html,
@@ -282,6 +290,7 @@ export class MarkdownPanel {
 
   private static panelOptions(
     extensionUri: vscode.Uri,
+    root: string | undefined,
   ): vscode.WebviewPanelOptions & vscode.WebviewOptions {
     return {
       // Scripts stay nonce-gated by the CSP; needed for mermaid rendering.
@@ -293,7 +302,10 @@ export class MarkdownPanel {
         'repodoc.toggleDiff',
       ],
       retainContextWhenHidden: true,
-      localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')],
+      localResourceRoots: [
+        vscode.Uri.joinPath(extensionUri, 'media'),
+        ...workspaceImageRoots(root),
+      ],
     };
   }
 
@@ -337,6 +349,15 @@ export class MarkdownPanel {
         );
         return;
     }
+  }
+
+  /** Rewrites workspace image sources to webview URIs, relative to this document. */
+  private imageResolver(): (src: string) => string | undefined {
+    return makeImageResolver(this.sourcePath(), (rel) =>
+      this.panel.webview
+        .asWebviewUri(vscode.Uri.file(path.join(this.store.root ?? '', ...rel.split('/'))))
+        .toString(),
+    );
   }
 
   /** Repo-relative path of the document on screen — what links resolve against. */

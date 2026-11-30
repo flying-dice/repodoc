@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import {
   type BoardData,
   type CustomFieldValue,
@@ -15,6 +16,7 @@ import { renderMarkdownDiff } from './diffView';
 import { type EditField, editBase, hasEditConflict, scenarioBaseText } from './editConflict';
 import { collectGatePrompts, toBlockedGate } from './gateGuidance';
 import { localIdentity } from './identity';
+import { makeImageResolver, workspaceImageRoots } from './imageRoots';
 import { sanitizeMetaPatch } from './metaPatch';
 import { plantUmlServer } from './plantUml';
 import type {
@@ -87,7 +89,7 @@ export class BoardPanel {
       vscode.ViewColumn.One,
       {
         enableScripts: true,
-        localResourceRoots: [mediaUri],
+        localResourceRoots: [mediaUri, ...workspaceImageRoots(root)],
         retainContextWhenHidden: true,
       },
     );
@@ -226,10 +228,24 @@ export class BoardPanel {
       if (this.source.cardAtHead && hasMarkdownChanges(headDesc, desc)) {
         descDiffHtml[card.id] = renderMarkdownDiff(headDesc, desc, {
           plantUmlServer: plantUmlServerUrl,
+          resolveImage: this.imageResolver(file),
         }).html;
       }
     }
     return { gitStatus, descDiffHtml };
+  }
+
+  /** Rewrites workspace image sources to webview URIs, relative to `fromRelPath`. */
+  private imageResolver(fromRelPath = ''): (src: string) => string | undefined {
+    const root = this.root;
+    if (root === undefined) {
+      return () => undefined;
+    }
+    return makeImageResolver(fromRelPath, (rel) =>
+      this.panel.webview
+        .asWebviewUri(vscode.Uri.file(path.join(root, ...rel.split('/'))))
+        .toString(),
+    );
   }
 
   private postData(): void {
@@ -244,17 +260,22 @@ export class BoardPanel {
     // through the one shared renderer used by the Docs and Decision views:
     // GitHub Flavored Markdown, Mermaid, and PlantUML.
     const server = plantUmlServer();
-    const render = (md: string): string =>
-      renderMarkdownWithDiagrams(md, { plantUmlServer: server }).html;
+    const render = (md: string, from = ''): string =>
+      renderMarkdownWithDiagrams(md, {
+        plantUmlServer: server,
+        resolveImage: this.imageResolver(from),
+      }).html;
     const descHtml: Record<string, string> = {};
     const commentHtml: Record<string, string[]> = {};
     const cardFiles: Record<string, string> = {};
     for (const card of Object.values(board.cards)) {
       if (card.desc) {
-        descHtml[card.id] = render(card.desc);
+        descHtml[card.id] = render(card.desc, this.source.cardFilePath?.(card.id));
       }
       if (card.comments?.length) {
-        commentHtml[card.id] = card.comments.map((c) => render(c.text));
+        commentHtml[card.id] = card.comments.map((c) =>
+          render(c.text, this.source.cardFilePath?.(card.id)),
+        );
       }
       const file = this.source.cardFilePath?.(card.id);
       if (file) {
@@ -625,6 +646,7 @@ export class BoardPanel {
         const gate = toBlockedGate(r);
         gate.promptHtml = renderMarkdownWithDiagrams(gate.prompt ?? '', {
           plantUmlServer: server,
+          resolveImage: this.imageResolver(''),
         }).html;
         return gate;
       }),

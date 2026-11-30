@@ -13,9 +13,15 @@ import { escapeHtml } from './html';
  *
  * Kept vscode-free so the renderer is unit-testable.
  */
+export interface RenderOptions {
+  plantUmlServer?: string;
+  /** Maps an image `src` to a loadable URL, or `undefined` to leave it as written. */
+  resolveImage?: (src: string) => string | undefined;
+}
+
 export function renderMarkdownWithDiagrams(
   markdown: string,
-  options: { plantUmlServer?: string },
+  options: RenderOptions,
 ): { html: string; hasMermaid: boolean } {
   const { marked, mermaidSeen } = createRenderer(options);
   const html = marked.parse(markdown) as string;
@@ -33,7 +39,7 @@ export function renderMarkdownWithDiagrams(
  */
 export function renderTokensWithDiagrams(
   tokens: Token[],
-  options: { plantUmlServer?: string },
+  options: RenderOptions,
 ): { html: string; hasMermaid: boolean } {
   const { marked, mermaidSeen } = createRenderer(options);
   const html = marked.parser(tokens) as string;
@@ -46,7 +52,7 @@ export function renderTokensWithDiagrams(
  * The options come from core so the parse the diff was computed over and the
  * parse the reader sees cannot drift apart.
  */
-function createRenderer(options: { plantUmlServer?: string }): {
+function createRenderer(options: RenderOptions): {
   marked: Marked;
   mermaidSeen: () => boolean;
 } {
@@ -56,6 +62,22 @@ function createRenderer(options: { plantUmlServer?: string }): {
   const marked = new Marked({
     ...MARKDOWN_OPTIONS,
     renderer: {
+      image({
+        href,
+        title,
+        text,
+      }: {
+        href: string;
+        title?: string | null;
+        text: string;
+      }): string | false {
+        const resolved = options.resolveImage?.(href);
+        if (resolved === undefined) {
+          return false; // default image rendering
+        }
+        const t = title ? ` title="${escapeHtml(title)}"` : '';
+        return `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(text)}"${t}>`;
+      },
       code({ text, lang }: { text: string; lang?: string }): string | false {
         const language = (lang ?? '').trim().toLowerCase();
         if (language === 'mermaid') {

@@ -4,7 +4,7 @@ import {
   definitionSource,
   diffMarkdown,
 } from '@repodoc/core/diff';
-import { renderTokensWithDiagrams } from './diagrams';
+import { type RenderOptions, renderTokensWithDiagrams } from './diagrams';
 
 export interface DiffRenderResult {
   html: string;
@@ -31,7 +31,7 @@ export interface DiffRenderResult {
 export function renderMarkdownDiff(
   before: string,
   after: string,
-  options: { plantUmlServer?: string },
+  options: RenderOptions,
 ): DiffRenderResult {
   const diff = diffMarkdown(before, after);
   let hasMermaid = false;
@@ -60,7 +60,7 @@ export function renderMarkdownDiff(
  * ``` line would escape into the document and be read as markdown, so a
  * literal `# old` would come out as a heading. It is data; it is never parsed.
  */
-function definitionParts(change: DefinitionChange, options: { plantUmlServer?: string }): string[] {
+function definitionParts(change: DefinitionChange, options: RenderOptions): string[] {
   const listing = (op: 'add' | 'del', source: string): string =>
     wrap(
       op,
